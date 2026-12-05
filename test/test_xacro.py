@@ -484,6 +484,14 @@ class TestXacro(TestXacroCommentsIgnored):
         res = '''<a><tag A="foo"/><tag B="bar"/></a>'''
         self.assert_matches(self.quick_xacro(src), res)
 
+    def test_xacro_attribute_non_string_value(self):
+        src = '''<a xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:property name="mass" value="2.5"/>
+  <tag><xacro:attribute name="mass" value="${mass}"/><xacro:attribute name="count" value="${2 * 3}"/></tag>
+</a>'''
+        res = '''<a><tag mass="2.5" count="6"/></a>'''
+        self.assert_matches(self.quick_xacro(src), res)
+
     def test_inorder_processing(self):
         src = '''
 <xml xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -1109,6 +1117,20 @@ class TestXacro(TestXacroCommentsIgnored):
         self.assert_matches(self.quick_xacro('''
 <a xmlns:xacro="http://www.ros.org/wiki/xacro">
 <xacro:arg name="foo" default="bar"/>${xacro.arg('foo')}</a>'''), '<a>bar</a>')
+
+    def test_dynamic_arg_default(self):
+        self.assert_matches(self.quick_xacro('''
+<a xmlns:xacro="http://www.ros.org/wiki/xacro">
+<xacro:property name="name" value="foo"/>
+<xacro:arg name="${name}_arg" default="none"/>
+$(arg ${name}_arg)</a>'''), '<a>none</a>')
+
+    def test_dynamic_arg_specified(self):
+        self.assert_matches(self.quick_xacro('''
+<a xmlns:xacro="http://www.ros.org/wiki/xacro">
+<xacro:property name="name" value="foo"/>
+<xacro:arg name="${name}_arg" default="none"/>
+$(arg ${name}_arg)</a>''', cli=['foo_arg:=test']), '<a>test</a>')
 
     def test_broken_include_error_reporting(self):
         self.assertRaises(xml.parsers.expat.ExpatError, self.quick_xacro,
