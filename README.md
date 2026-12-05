@@ -1,3 +1,26 @@
+## xacro (rolling) - 2.1.2-1
+
+The packages in the `xacro` repository were released into the `rolling` distro by running `/usr/bin/bloom-release --ros-distro rolling xacro` on `Sat, 05 Dec 2026 20:07:27 -0000`
+
+The `xacro` package was released.
+
+Version of package(s) in repository `xacro`:
+
+- upstream repository: https://github.com/ros/xacro.git
+- release repository: https://github.com/ros2-gbp/xacro-release.git
+- rosdistro version: `2.1.1-2`
+- old version: `2.1.1-2`
+- new version: `2.1.2-1`
+
+Versions of tools used:
+
+- bloom version: `0.14.4`
+- catkin_pkg version: `1.1.1`
+- rosdep version: `0.27.0`
+- rosdistro version: `1.1.0`
+- vcstools version: `0.1.42`
+
+
 ## xacro (kilted) - 2.1.1-1
 
 The packages in the `xacro` repository were released into the `kilted` distro by running `/usr/bin/bloom-release --ros-distro kilted xacro` on `Thu, 28 Aug 2025 18:34:28 -0000`
