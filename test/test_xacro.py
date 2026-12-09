@@ -492,6 +492,20 @@ class TestXacro(TestXacroCommentsIgnored):
         res = '''<a><tag mass="2.5" count="6"/></a>'''
         self.assert_matches(self.quick_xacro(src), res)
 
+    def test_xacro_element_attribute_invalid_names(self):
+        for body in ['<xacro:element xacro:name="${1}"/>',
+                     '<xacro:element xacro:name="a b"/>',
+                     '<xacro:element xacro:name="a&lt;b"/>',
+                     '<b><xacro:attribute name="${1}" value="v"/></b>',
+                     '<b><xacro:attribute name="a b" value="v"/></b>']:
+            with self.assertRaises(xacro.XacroException):
+                self.quick_xacro('<a xmlns:xacro="http://www.ros.org/wiki/xacro">%s</a>' % body)
+
+    def test_xacro_element_attribute_non_string_names(self):
+        src = '''<a xmlns:xacro="http://www.ros.org/wiki/xacro">
+<xacro:element xacro:name="${True}"><xacro:attribute name="${False}" value="1"/></xacro:element></a>'''
+        self.assert_matches(self.quick_xacro(src), '<a><True False="1"/></a>')
+
     def test_inorder_processing(self):
         src = '''
 <xml xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -529,6 +543,11 @@ class TestXacro(TestXacroCommentsIgnored):
   <xacro:foo lst="${[1,2,3]}"/></a>'''
         self.assert_matches(self.quick_xacro(src), '''<a>3</a>''')
 
+    def test_macro_params_whitespace_only(self):
+        src = '''<a xmlns:xacro="http://www.ros.org/wiki/xacro">
+<xacro:macro name="foo" params=" "><b/></xacro:macro><xacro:foo/></a>'''
+        self.assert_matches(self.quick_xacro(src), '<a><b/></a>')
+
     def test_macro_params_escaped_string(self):
         src = '''<a xmlns:xacro="http://www.ros.org/wiki/xacro">
     <xacro:macro name="foo" params="a='1 -2' c=3"><bar a="${a}" c="${c}"/></xacro:macro>
@@ -550,6 +569,11 @@ class TestXacro(TestXacroCommentsIgnored):
   </xacro:macro>
   <xacro:foo factor="2"/><a foo="${foo}"/></a>'''
         self.assert_matches(self.quick_xacro(src), '''<a><a foo="42"/></a>''')
+
+    def test_property_scope_parent_at_global_scope(self):
+        src = '''<a xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:property name="foo" value="42" scope="parent"/></a>'''
+        self.assert_matches(self.quick_xacro(src), '<a/>')
 
     def test_property_scope_global(self):
         src = '''<a xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -590,6 +614,10 @@ class TestXacro(TestXacroCommentsIgnored):
 
     def test_just_a_dollar_sign(self):
         src = '''<a b="$" c="text $" d="text $ text"/>'''
+        self.assert_matches(self.quick_xacro(src), src)
+
+    def test_multiple_dollar_signs(self):
+        src = '''<a b="$$" c="text $$" d="$$5" e="text $$$ text"/>'''
         self.assert_matches(self.quick_xacro(src), src)
 
     def test_multiple_insert_blocks(self):
@@ -737,6 +765,13 @@ class TestXacro(TestXacroCommentsIgnored):
 <robot>
     <b />
 </robot>''')
+
+    def test_float_literal_if_statement(self):
+        self.assert_matches(self.quick_xacro('''<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:if value="0.0"><a/></xacro:if>
+  <xacro:if value="1.0"><b/></xacro:if>
+  <xacro:unless value="0.0"><c/></xacro:unless>
+</robot>'''), '<robot><b/><c/></robot>')
 
     def test_invalid_if_statement(self):
         self.assertRaises(xacro.XacroException,
@@ -1108,6 +1143,11 @@ class TestXacro(TestXacroCommentsIgnored):
 </a>
 ''')
 
+    def test_cli_empty_arg_value(self):
+        src = '''<a xmlns:xacro="http://www.ros.org/wiki/xacro">
+<xacro:arg name="foo" default="bar"/>$(arg foo)</a>'''
+        self.assert_matches(self.quick_xacro(src, cli=['foo:=']), '<a/>')
+
     def test_default_arg_empty(self):
         self.assert_matches(self.quick_xacro('''
 <a xmlns:xacro="http://www.ros.org/wiki/xacro">
@@ -1117,6 +1157,11 @@ class TestXacro(TestXacroCommentsIgnored):
         self.assert_matches(self.quick_xacro('''
 <a xmlns:xacro="http://www.ros.org/wiki/xacro">
 <xacro:arg name="foo" default="bar"/>${xacro.arg('foo')}</a>'''), '<a>bar</a>')
+
+    def test_cli_invalid_remapping(self):
+        with self.assertRaises(SystemExit) as cm:
+            xacro.cli.process_args(['foo.xacro', 'a:=b:=c'])
+        self.assertEqual(cm.exception.code, 2)
 
     def test_dynamic_arg_default(self):
         self.assert_matches(self.quick_xacro('''
@@ -1322,6 +1367,11 @@ $(arg ${name}_arg)</a>''', cli=['foo_arg:=test']), '<a>test</a>')
         res = '''<a>%s</a>'''
         self.assert_matches(self.quick_xacro(src, ['var:=xacro']), res % (2 * 'xacro'))
 
+    def test_empty_extension(self):
+        with self.assertRaises(xacro.XacroException) as cm:
+            self.quick_xacro('<a b="$( )"/>')
+        self.assertIn('Empty substitution arg', str(cm.exception))
+
     def test_expression_in_extension(self):
         src = '''<a xmlns:xacro="http://www.ros.org/wiki/xacro">$(arg ${'v'+'ar'})</a>'''
         res = '''<a>%s</a>'''
@@ -1501,6 +1551,19 @@ included from: string
         for i in ['inc1', 'inc2']:
             self.assert_matches(self.quick_xacro(src, cli=['type:=%s' % i]),
                                 res.format(tag=i))
+
+    def test_yaml_support_root_dir(self):
+        tmp_dir_name = tempfile.mkdtemp()
+        old_root_dir = xacro.root_dir
+        try:
+            with open(os.path.join(tmp_dir_name, 'data.yaml'), 'w') as f:
+                f.write('value: 42\n')
+            xacro.root_dir = tmp_dir_name
+            src = '''<a xmlns:xacro="http://www.ros.org/wiki/xacro">${xacro.load_yaml('data.yaml').value}</a>'''
+            self.assert_matches(self.quick_xacro(src), '<a>42</a>')
+        finally:
+            xacro.root_dir = old_root_dir
+            shutil.rmtree(tmp_dir_name)
 
     def test_yaml_support_dotted(self):
         src = '''
@@ -1695,6 +1758,19 @@ ${u'🍔' * how_many}
         input_path = os.path.join(test_dir, 'emoji.xacro')
         self.assert_matches(xacro.process(input_path), '<robot>🍔</robot>')
 
+    def test_process_restores_stdout_on_error(self):
+        tmp_dir_name = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp_dir_name, 'broken.xacro')
+            with open(path, 'w') as f:
+                f.write('<a xmlns:xacro="http://www.ros.org/wiki/xacro"><xacro:if value="nonsense"/></a>')
+            stdout = sys.stdout
+            with self.assertRaises(SystemExit):
+                xacro.process(path, verbosity=0)
+            self.assertIs(sys.stdout, stdout)
+        finally:
+            shutil.rmtree(tmp_dir_name)
+
     def test_invalid_syntax(self):
         self.assertRaises(xacro.XacroException, self.quick_xacro, '<a>a${</a>')
         self.assertRaises(xacro.XacroException, self.quick_xacro, '<a>${b</a>')
@@ -1724,6 +1800,20 @@ ${u'🍔' * how_many}
   <xacro:property name="p" default="2nd" />
   ${p}</a>'''
         self.assert_matches(self.quick_xacro(src), '<a>2nd</a>')
+
+    def test_process_deps_not_accumulated(self):
+        tmp_dir_name = tempfile.mkdtemp()
+        try:
+            for name in ['inc1', 'inc2']:
+                with open(os.path.join(tmp_dir_name, name + '.xacro'), 'w') as f:
+                    f.write('<a/>')
+                with open(os.path.join(tmp_dir_name, name + '_main.xacro'), 'w') as f:
+                    f.write('<a xmlns:xacro="http://www.ros.org/wiki/xacro"><xacro:include filename="%s.xacro"/></a>' % name)
+            for name in ['inc1', 'inc2']:
+                deps = xacro.process(os.path.join(tmp_dir_name, name + '_main.xacro'), just_deps=True)
+                self.assertEqual(deps, os.path.join(tmp_dir_name, name + '.xacro'))
+        finally:
+            shutil.rmtree(tmp_dir_name)
 
     def test_process_file_types(self):
         # Test that checks process_file method with different path types
