@@ -80,7 +80,7 @@ def load_mappings(argv):
         if REMAP in arg:
             try:
                 src, dst = [x.strip() for x in arg.split(REMAP)]
-                if src and dst:
+                if src:  # allow empty values, e.g. foo:=
                     if len(src) > 1 and src[0] == '_' and src[1] != '_':
                         # ignore parameter assignment mappings
                         pass
@@ -125,6 +125,8 @@ def process_args(argv, require_input=True):
         warning(e)
         mappings = {}
         filtered_args = argv
+    except RuntimeError as e:
+        parser.error(str(e).strip())
 
     parser.set_defaults(just_deps=False, verbosity=1)
     (options, pos_args) = parser.parse_args(filtered_args)
