@@ -140,7 +140,7 @@ def load_yaml(filename):
         raise XacroException("yaml support not available; install python-yaml")
 
     filename = abs_filename_spec(filename)
-    f = open(filename)
+    f = open(os.path.join(root_dir, filename))
     filestack.append(filename)
     try:
         return YamlListWrapper.wrap(yaml.safe_load(f))
@@ -299,12 +299,14 @@ def eval_extension(s):
         # current working directory, identical to os.getcwd()
         return os.path.abspath(root_dir)
     try:
-        from .substitution_args import resolve_args, ArgException
+        from .substitution_args import resolve_args, ArgException, SubstitutionException
         return resolve_args(s, context=substitution_args_context)
     except ImportError as e:
         raise XacroException("substitution args not supported: ", exc=e)
     except ArgException as e:
         raise XacroException("Undefined substitution argument", exc=e)
+    except SubstitutionException as e:
+        raise XacroException("Invalid substitution argument:", exc=e)
     except Exception as e:
         raise XacroException(f"{type(e)}: {e}", exc=e)
 
@@ -569,6 +571,14 @@ def is_valid_name(name):
     return False
 
 
+_re_xml_name = re.compile(r'(?:[^\W\d]|:)[\w.:-]*')
+
+
+def is_valid_xml_name(name):
+    """Checks whether name is a valid XML element or attribute name"""
+    return _re_xml_name.fullmatch(name) is not None
+
+
 default_value = r'''\$\{.*?\}|\$\(.*?\)|(?:'.*?'|\".*?\"|[^\s'\"]+)+|'''
 re_macro_arg = re.compile(r'^\s*([^\s:=]+?)\s*:?=\s*(\^\|?)?(' + default_value + r')(?:\s+|$)(.*)')
 #                          space(   param )(   :=  )(  ^|  )(        default      )( space )(rest)
@@ -619,7 +629,7 @@ def grab_macro(elt, macros):
     # parse params and their defaults
     macro.params = []
     macro.defaultmap = {}
-    while params:
+    while params and not params.isspace():
         param, value, params = parse_macro_arg(params)
         macro.params.append(param)
         if value is not None:
@@ -671,7 +681,7 @@ def grab_property(elt, table):
         target_table = table.top()
         lazy_eval = False
     elif scope and scope == 'parent':
-        if table.parent is not None:
+        if table.parent is not table.root:
             target_table = table.parent
             lazy_eval = False
             if not isinstance(table, NameSpace):  # in macro scope
@@ -693,7 +703,7 @@ def grab_property(elt, table):
 LEXER = QuickLexer(DOLLAR_DOLLAR_BRACE=r"^\$\$+(\{|\()",  # multiple $ in a row, followed by { or (
                    EXPR=r"^\$\{[^\}]*\}",        # stuff starting with ${
                    EXTENSION=r"^\$\([^\)]*\)",   # stuff starting with $(
-                   TEXT=r"[^$]+|\$[^{($]+|\$$")  # any text w/o $  or  $ following any chars except {($  or  single $
+                   TEXT=r"[^$]+|\$+[^{($]+|\$+$")  # any text w/o $  or  $'s following any chars except {($  or  trailing $'s
 
 
 # evaluate text and return typed value
@@ -867,7 +877,7 @@ def get_boolean_value(value, condition):
             elif value == 'false' or value == 'False':
                 return False
             else:
-                return bool(int(value))
+                return bool(float(value))
         else:
             return bool(value)
     except Exception:
@@ -960,20 +970,24 @@ def eval_all(node, macros, symbols):
                 replace_node(node, by=None)
 
             elif node.tagName == 'xacro:element':
-                name = eval_text(*reqd_attrs(node, ['xacro:name']), symbols=symbols)
+                name = str(eval_text(*reqd_attrs(node, ['xacro:name']), symbols=symbols))
                 if not name:
                     raise XacroException("xacro:element: empty name")
+                if not is_valid_xml_name(name):
+                    raise XacroException("xacro:element: invalid element name: %s" % name)
 
                 node.removeAttribute('xacro:name')
                 node.nodeName = node.tagName = name
                 continue  # re-process the node with new tagName
 
             elif node.tagName == 'xacro:attribute':
-                name, value = [eval_text(a, symbols) for a in reqd_attrs(node, ['name', 'value'])]
+                name, value = [str(eval_text(a, symbols)) for a in reqd_attrs(node, ['name', 'value'])]
                 if not name:
                     raise XacroException("xacro:attribute: empty name")
+                if not is_valid_xml_name(name):
+                    raise XacroException("xacro:attribute: invalid attribute name: %s" % name)
 
-                node.parentNode.setAttribute(name, str(value))
+                node.parentNode.setAttribute(name, value)
                 replace_node(node, by=None)
 
             elif node.tagName in ['xacro:if', 'xacro:unless']:
@@ -1107,6 +1121,8 @@ def process_file(input_file_name, **kwargs):
     """main processing pipeline"""
     # initialize file stack for error-reporting
     init_stacks(input_file_name)
+    # forget dependencies collected by a previous run
+    del all_includes[:]
     # parse the document into a xml.dom tree
     doc = parse(None, input_file_name)
     # perform macro replacement
@@ -1166,7 +1182,7 @@ def _process(input_file_name, opts):
             sys.exit(2)  # gracefully exit with error condition
 
     if opts['just_deps']:  # only output list of dependencies
-        out.write(' '.join(set(all_includes)))
+        out.write(' '.join(dict.fromkeys(all_includes)))  # unique, but keep order
     else:  # write XML output
         out.write(doc.toprettyxml(indent='  '))
 
@@ -1179,11 +1195,12 @@ def process(input_file_name, just_deps=False, xacro_ns=True, verbosity=1, mappin
     """Function to be used from python code, returning the processed XML"""
     from io import StringIO
     old, sys.stdout = sys.stdout, StringIO()  # temporarily replace sys.stdout with StringIO()
-    _process(input_file_name, dict(output=None, just_deps=just_deps, xacro_ns=xacro_ns, verbosity=verbosity, mappings=mappings))
-    sys.stdout.seek(0)
-    result = sys.stdout.read()
-    sys.stdout = old  # restore sys.stdout
-    return result
+    try:
+        _process(input_file_name, dict(output=None, just_deps=just_deps, xacro_ns=xacro_ns, verbosity=verbosity, mappings=mappings))
+        sys.stdout.seek(0)
+        return sys.stdout.read()
+    finally:
+        sys.stdout = old  # restore sys.stdout, also if processing failed
 
 
 def main():
